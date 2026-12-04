@@ -670,6 +670,101 @@ test('границы хода и процент контекста уходят 
   })
 })
 
+test('отказ службы говорит один тост, удачный ответ снимает сказанное', async ($, on) => {
+  mock.env(on, {})
+
+  const toasts: string[] = []
+
+  let opened: (() => void) | undefined
+  const waiting = new Promise<void>(resolve => {
+    opened = resolve
+  })
+
+  let heard: (() => void) | undefined
+  const said = new Promise<void>(resolve => {
+    heard = resolve
+  })
+
+  let cleared: (() => void) | undefined
+  const gone = new Promise<void>(resolve => {
+    cleared = resolve
+  })
+
+  bottom(on)
+
+  on('process.spawn', async function* () {
+    yield { stream: 'stdout' as const, text: `${ready}\n` }
+
+    opened?.()
+
+    // Подкоманда живёт до конца сессии: тест кончается раньше — движок гасит её сам.
+    await new Promise<void>(() => {})
+  })
+
+  on('ui.status', () => ({ value: undefined }))
+
+  // Процент есть всегда, чтобы ход звал и контекст: оба отказа на одном тосте не говорят.
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: { tokens: 74_000, window: 200_000, percent: 37 },
+      rateLimits: [],
+    },
+  }))
+
+  on('ui.toast', (_$, event) => {
+    toasts.push(event.text ?? '')
+
+    if (event.text?.includes('отказ')) {
+      heard?.()
+    }
+
+    if (event.text?.includes('ушёл')) {
+      cleared?.()
+    }
+
+    return { value: undefined }
+  })
+
+  let fails = true
+
+  on('http.fetch', () => {
+    if (fails) {
+      return {
+        value: { status: 500, ok: false, headers: {}, text: 'network: сеть до Bot API не отвечает' },
+      }
+    }
+
+    return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
+  })
+
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await waiting
+
+  await $.turn.start({ text: 'посмотри на диффе', turnId: 't-1' })
+  await said
+
+  // Повторный отказ на конце хода того же не добавляет: сказано один раз.
+  const afterFirst = toasts.length
+  await $.turn.complete({
+    answer: 'посмотрел',
+    durationMs: 5,
+    isAborted: false,
+    turnId: 't-1',
+    reason: 'answer',
+  })
+  expect(toasts.length).toBe(afterFirst)
+
+  // Удачный ответ снимает сказанное.
+  fails = false
+  await $.turn.start({ text: 'ещё раз', turnId: 't-2' })
+  await gone
+
+  expect(toasts[0]).toContain('мост Telegram: /turn/start: служба отказала 500 network')
+  expect(toasts).toContain('мост Telegram: отказ службы ушёл')
+  expect(toasts.filter(one => one.includes('ушёл')).length).toBe(1)
+})
+
 test('ход подагента границей хода сессии не считается', async ($, on) => {
   mock.env(on, {})
 
