@@ -109,6 +109,13 @@ to the service for the lifetime of the session, and then:
 Notifications about turns, replies and context never block a turn: they are fire-and-forget, and a
 failure goes to the debug log.
 
+- **A service refusal is heard once, not per turn.** When a notice fails (the service's own
+  servicing broke — the network to the Bot API, an untrusted certificate), the owner hears one
+  toast; repeated refusals of the same add nothing, and the first successful notice clears what was
+  said with a toast of its own. This is not the channel: the connection is alive, and channel loss
+  has its own voice (`канала нет` / `канал вернулся`). The statusline shows no bridge fault at all —
+  the owner's decision of 02.12.2026: the chat name is never replaced by an error.
+
 ### What lives in the service, not in this plugin
 
 - **Away mode — `/away [topic name]` and `/here`.** The mode is kept by the service. Typed in the

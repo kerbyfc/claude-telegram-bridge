@@ -90,6 +90,13 @@ const RESPAWN_PAUSE_MS = 5000
 let spoken = false
 
 /**
+ * Сказанное об отказе службы. Канал тут ни при чём: соединение живо, отказало обслуживание
+ * службы до Telegram, и повторные отказы того же владельцу не добавляют. Удачный ответ снимает
+ * сказанное.
+ */
+let faultSpoken = false
+
+/**
  * Подкоманда этого запуска сказала `error`: отказ, после которого новый запуск не поможет, —
  * чужая версия контракта или вытеснённое соединение сессии. Поднимать её заново нельзя: второй
  * держатель отбирал бы сессию у первого по кругу.
@@ -222,6 +229,37 @@ const restored = ($: EngineInterface): void => {
 
   $.ui.toast(text)
   $.ui.status(undefined)
+  $.ui.log(text, { to: 'transcript' })
+}
+
+/**
+ * faulted говорит владельцу об отказе службы один раз: повторные отказы того же не добавляют.
+ * Снимает сказанное `faultCleared` — удачным ответом службы.
+ */
+const faulted = ($: EngineInterface, line: string): void => {
+  if (faultSpoken) {
+    return
+  }
+
+  faultSpoken = true
+
+  const text = `мост Telegram: ${line}`
+
+  $.ui.toast(text)
+  $.ui.log(text, { to: 'transcript' })
+}
+
+/** faultCleared снимает сказанное об отказе службы, когда ответы службы снова удачны. */
+const faultCleared = ($: EngineInterface): void => {
+  if (!faultSpoken) {
+    return
+  }
+
+  faultSpoken = false
+
+  const text = 'мост Telegram: отказ службы ушёл'
+
+  $.ui.toast(text)
   $.ui.log(text, { to: 'transcript' })
 }
 
@@ -363,7 +401,11 @@ const notice = ($: EngineInterface, path: string, body: unknown): Promise<void> 
   return post($, door, path, body)
     .then((answered: Answered) => {
       if (!answered.ok) {
-        $.ui.log(`${path}: служба отказала ${answered.status} ${answered.text}`, { to: 'debug' })
+        // Отказ службы — её обслуживание (сеть до Bot API, чужой сертификат), канал тут жив.
+        // Владелец слышит о нём один тост, а не строку на каждый такт.
+        faulted($, `${path}: служба отказала ${answered.status} ${answered.text}`)
+      } else {
+        faultCleared($)
       }
     })
     .catch((failure: unknown) => {
